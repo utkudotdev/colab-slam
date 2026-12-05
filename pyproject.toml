@@ -4,6 +4,11 @@ version = "0.1.0"
 description = "Basic collaborative SLAM using consensus ADMM"
 readme = "README.md"
 requires-python = ">=3.14"
-dependencies = [
-    "numpy>=2.5.5",
-]
+dependencies = ["numpy>=2.5.5", "scipy>=1.18.1"]
+
+[dependency-groups]
+dev = ["pytest>=9.2.0"]
+
+[build-system]
+requires = ["uv_build"]
+build-backend = "uv_build"
