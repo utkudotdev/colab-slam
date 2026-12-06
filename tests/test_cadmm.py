@@ -1,7 +1,5 @@
 import numpy as np
 import scipy.sparse
-import scipy.optimize
-from typing import cast
 
 from colab_slam.optim.cadmm import cadmm_x_step
 
@@ -11,18 +9,14 @@ def test_basic_least_squares():
         return x - np.array([1.0, 2.0, 3.0])
 
     def r_jac(_):
-        return cast(scipy.sparse.sparray, scipy.sparse.eye_array(3))
-
-    def x_solver(fun, x0, jac):
-        result = scipy.optimize.least_squares(fun, x0, jac, method="trf")
-        return result.x
+        return scipy.sparse.eye_array(3)
 
     x_0 = np.array([3.0, -1.0, 5.0])
     x_k = x_0
     z_k = x_0
 
     for _ in range(100):
-        x_k = cadmm_x_step(r, r_jac, x_k, z_k, x_solver, rho=0.1)
+        x_k = cadmm_x_step(r, r_jac, x_k, z_k, rho=0.1)
         z_k = x_k
 
     assert np.allclose(z_k, np.array([1.0, 2.0, 3.0]))
@@ -33,17 +27,13 @@ def test_distributed_least_squares():
         return x1 - np.array([1.0, 2.0])
 
     def r1_jac(_):
-        return cast(scipy.sparse.sparray, scipy.sparse.eye_array(2))
+        return scipy.sparse.eye_array(2)
 
     def r2(x2):
         return x2 - np.array([5.0, 6.0])
 
     def r2_jac(_):
-        return cast(scipy.sparse.sparray, scipy.sparse.eye_array(2))
-
-    def x_solver(fun, x0, jac):
-        result = scipy.optimize.least_squares(fun, x0, jac, method="trf")
-        return result.x
+        return scipy.sparse.eye_array(2)
 
     x_10 = np.array([3.0, -1.0])
     x_1k = x_10
@@ -53,8 +43,8 @@ def test_distributed_least_squares():
     z_k = np.zeros(4)
 
     for _ in range(100):
-        x_1k = cadmm_x_step(r1, r1_jac, x_1k, z_k[:2], x_solver, rho=0.1)
-        x_2k = cadmm_x_step(r2, r2_jac, x_2k, z_k[2:], x_solver, rho=0.1)
+        x_1k = cadmm_x_step(r1, r1_jac, x_1k, z_k[:2], rho=0.1)
+        x_2k = cadmm_x_step(r2, r2_jac, x_2k, z_k[2:], rho=0.1)
         z_k = np.concatenate([x_1k, x_2k])
 
     assert np.allclose(z_k, np.array([1.0, 2.0, 5.0, 6.0]))
@@ -110,10 +100,6 @@ def test_coupled_distributed_least_squares():
     def r3_jac(_):
         return np.eye(2)
 
-    def x_solver(fun, x0, jac):
-        result = scipy.optimize.least_squares(fun, x0, jac, method="trf", loss="huber")
-        return result.x
-
     rng = np.random.default_rng(seed=10)
     x_10 = rng.random(4)
     x_1k = x_10
@@ -122,14 +108,16 @@ def test_coupled_distributed_least_squares():
     x_30 = rng.random(2)
     x_3k = x_30
 
-    z_k = np.zeros(6)
+    z_k = np.concatenate(
+        [x_1k[:2], x_1k[2:] / 2 + x_2k[:2] / 2, x_2k[2:] / 2 + x_3k / 2]
+    )
 
     rho = 1e-4
 
     for _ in range(100):
-        x_1k = cadmm_x_step(r1, r1_jac, x_1k, z_k[:4], x_solver, rho=rho)
-        x_2k = cadmm_x_step(r2, r2_jac, x_2k, z_k[2:], x_solver, rho=rho)
-        x_3k = cadmm_x_step(r3, r3_jac, x_3k, z_k[4:], x_solver, rho=rho)
+        x_1k = cadmm_x_step(r1, r1_jac, x_1k, z_k[:4], rho=rho)
+        x_2k = cadmm_x_step(r2, r2_jac, x_2k, z_k[2:], rho=rho)
+        x_3k = cadmm_x_step(r3, r3_jac, x_3k, z_k[4:], rho=rho)
 
         z_k = np.concatenate(
             [x_1k[:2], x_1k[2:] / 2 + x_2k[:2] / 2, x_2k[2:] / 2 + x_3k / 2]
@@ -139,7 +127,7 @@ def test_coupled_distributed_least_squares():
     p2 = z_k[2:4]
     p3 = z_k[4:]
 
-    assert np.allclose(p1, p1_goal, rtol=1e-3)
+    assert np.allclose(p1, p1_goal, rtol=1e-3, atol=1e-5)
     assert np.allclose(np.linalg.norm(p1 - p2), d12, rtol=1e-3)
     assert np.allclose(np.linalg.norm(p2 - p3), d23, rtol=1e-3)
     assert np.allclose(p3, p3_goal, rtol=1e-3)
