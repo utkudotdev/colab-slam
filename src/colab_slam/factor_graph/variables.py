@@ -18,3 +18,7 @@ class DoubleIntegratorState(Variable):
     @property
     def v(self) -> npt.NDArray:
         return self.inner[2:]
+
+    @staticmethod
+    def tangent_dim() -> int:
+        return 4

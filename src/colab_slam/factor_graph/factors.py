@@ -12,7 +12,12 @@ class DoubleIntegratorDynamicsFactor(
         super().__init__()
         self.u = u
         self.dt = dt
-        self.folded_cov = np.linalg.inv(np.sqrt(2 * covariance))  # assume diagonal for now
+        # Assume diagonal covariance for now.
+        self.folded_cov = np.diag(covariance.diagonal() ** -0.5) / np.sqrt(2)
+
+    @staticmethod
+    def residual_dim() -> int:
+        return 4
 
     def residuals_and_jacobian(
         self, t0: DoubleIntegratorState, t1: DoubleIntegratorState
@@ -48,7 +53,12 @@ class DoubleIntegratorRelativePositionFactor(
     def __init__(self, delta: npt.NDArray, covariance: npt.NDArray) -> None:
         super().__init__()
         self.delta = delta
-        self.folded_cov = np.linalg.inv(np.sqrt(2 * covariance))  # assume diagonal for now
+        # Assume diagonal covariance for now.
+        self.folded_cov = np.diag(covariance.diagonal() ** -0.5) / np.sqrt(2)
+
+    @staticmethod
+    def residual_dim() -> int:
+        return 2
 
     def residuals_and_jacobian(
         self, x0: DoubleIntegratorState, x1: DoubleIntegratorState
@@ -60,3 +70,21 @@ class DoubleIntegratorRelativePositionFactor(
         jac = np.block([[-pos_cov, zero, pos_cov, zero]])
 
         return res, jac
+
+
+class DoubleIntegratorPriorFactor(Factor[DoubleIntegratorState]):
+    def __init__(self, prior: DoubleIntegratorState, covariance: npt.NDArray) -> None:
+        super().__init__()
+        self.prior = prior
+        # Assume diagonal covariance for now.
+        self.folded_cov = np.diag(covariance.diagonal() ** -0.5) / np.sqrt(2)
+
+    @staticmethod
+    def residual_dim() -> int:
+        return 4
+
+    def residuals_and_jacobian(
+        self, x0: DoubleIntegratorState
+    ) -> tuple[npt.NDArray, npt.NDArray]:
+        res = self.folded_cov @ (x0.inner - self.prior.inner)
+        return res, self.folded_cov

@@ -27,14 +27,16 @@ FactorKey = NewType("FactorKey", int)
 class FactorGraph:
     variables: list[Variable]
     factors: list[Factor]
-    factor_edges: list[tuple[VariableKey]]
+    factor_edges: list[tuple[VariableKey, ...]]
 
     def __init__(self) -> None:
         self.variables = []
         self.factors = []
         self.factor_edges = []
 
-    def add_factor(self, factor: Factor, variables: tuple[VariableKey]) -> FactorKey:
+    def add_factor(
+        self, factor: Factor, variables: tuple[VariableKey, ...]
+    ) -> FactorKey:
         self.factors.append(factor)
         self.factor_edges.append(variables)
         return FactorKey(len(self.factors) - 1)

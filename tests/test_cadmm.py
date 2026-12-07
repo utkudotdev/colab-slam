@@ -1,7 +1,7 @@
 import numpy as np
 import scipy.sparse
 
-from colab_slam.optim.cadmm import cadmm_x_step
+from colab_slam.optim.cadmm import cadmm_x_step, cadmm_y_step
 
 
 def test_basic_least_squares():
@@ -14,10 +14,13 @@ def test_basic_least_squares():
     x_0 = np.array([3.0, -1.0, 5.0])
     x_k = x_0
     z_k = x_0
+    y_k = np.zeros_like(x_k)
+    rho = 0.1
 
     for _ in range(100):
-        x_k = cadmm_x_step(r, r_jac, x_k, z_k, rho=0.1)
+        x_k = cadmm_x_step(r, r_jac, x_k, z_k, y_k, rho=rho)
         z_k = x_k
+        y_k = cadmm_y_step(x_k, z_k, y_k, rho=rho)
 
     assert np.allclose(z_k, np.array([1.0, 2.0, 3.0]))
 
@@ -41,11 +44,16 @@ def test_distributed_least_squares():
     x_2k = x_20
 
     z_k = np.zeros(4)
+    y_1k = np.zeros_like(x_1k)
+    y_2k = np.zeros_like(x_2k)
+    rho = 0.1
 
     for _ in range(100):
-        x_1k = cadmm_x_step(r1, r1_jac, x_1k, z_k[:2], rho=0.1)
-        x_2k = cadmm_x_step(r2, r2_jac, x_2k, z_k[2:], rho=0.1)
+        x_1k = cadmm_x_step(r1, r1_jac, x_1k, z_k[:2], y_1k, rho=rho)
+        x_2k = cadmm_x_step(r2, r2_jac, x_2k, z_k[2:], y_2k, rho=rho)
         z_k = np.concatenate([x_1k, x_2k])
+        y_1k = cadmm_y_step(x_1k, z_k[:2], y_1k, rho=rho)
+        y_2k = cadmm_y_step(x_2k, z_k[2:], y_2k, rho=rho)
 
     assert np.allclose(z_k, np.array([1.0, 2.0, 5.0, 6.0]))
 
@@ -109,24 +117,47 @@ def test_coupled_distributed_least_squares():
     x_30 = rng.random(2)
     x_3k = x_30
 
-    z_k = np.concatenate(
-        [x_1k[:2], x_1k[2:] / 2 + x_2k[:2] / 2, x_2k[2:] / 2 + x_3k / 2]
-    )
+    def extract_shared_1(x1):
+        return x1[2:]
 
-    rho = 1e-4
+    shared_1_jac = scipy.sparse.eye_array(4, format="csr")[2:]
+
+    def consensus(x1, x2, x3):
+        p2_avg = (extract_shared_1(x1) + x2[:2]) / 2
+        p3_avg = (x2[2:] + x3) / 2
+        return np.concatenate([p2_avg, p3_avg])
+
+    z_k = consensus(x_1k, x_2k, x_3k)
+    y_1k = np.zeros_like(extract_shared_1(x_1k))
+    y_2k = np.zeros_like(x_2k)
+    y_3k = np.zeros_like(x_3k)
+    rho = 1.0
 
     for _ in range(100):
-        x_1k = cadmm_x_step(r1, r1_jac, x_1k, z_k[:4], rho=rho)
-        x_2k = cadmm_x_step(r2, r2_jac, x_2k, z_k[2:], rho=rho)
-        x_3k = cadmm_x_step(r3, r3_jac, x_3k, z_k[4:], rho=rho)
-
-        z_k = np.concatenate(
-            [x_1k[:2], x_1k[2:] / 2 + x_2k[:2] / 2, x_2k[2:] / 2 + x_3k / 2]
+        x_1k = cadmm_x_step(
+            r1,
+            r1_jac,
+            x_1k,
+            z_k[:2],
+            y_1k,
+            rho=rho,
+            extract_shared=extract_shared_1,
+            extract_shared_jac=lambda _: shared_1_jac,
         )
+        x_2k = cadmm_x_step(r2, r2_jac, x_2k, z_k, y_2k, rho=rho)
+        x_3k = cadmm_x_step(r3, r3_jac, x_3k, z_k[2:], y_3k, rho=rho)
 
-    p1 = z_k[:2]
-    p2 = z_k[2:4]
-    p3 = z_k[4:]
+        z_k = consensus(x_1k, x_2k, x_3k)
+
+        y_1k = cadmm_y_step(
+            x_1k, z_k[:2], y_1k, rho=rho, extract_shared=extract_shared_1
+        )
+        y_2k = cadmm_y_step(x_2k, z_k, y_2k, rho=rho)
+        y_3k = cadmm_y_step(x_3k, z_k[2:], y_3k, rho=rho)
+
+    p1 = x_1k[:2]
+    p2 = z_k[:2]
+    p3 = z_k[2:]
 
     assert np.allclose(p1, p1_goal, rtol=1e-3, atol=1e-5)
     assert np.allclose(np.linalg.norm(p1 - p2), d12, rtol=1e-3)

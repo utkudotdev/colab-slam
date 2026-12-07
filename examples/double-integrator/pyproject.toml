@@ -1,0 +1,13 @@
+[project]
+name = "colab-slam-double-integrator"
+version = "0.1.0"
+description = "Double-integrator example for colab-slam"
+requires-python = ">=3.14"
+dependencies = [
+    "colab-slam",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+]
+
+[tool.uv.sources]
+colab-slam = { workspace = true }
