@@ -9,13 +9,10 @@ from scipy import sparse
 from scipy.sparse.linalg import lsmr
 
 
-type Jacobian = npt.NDArray | sparse.sparray | sparse.spmatrix
-
-
 def levenberg_marquardt[State](
     fun: Callable[[State], npt.NDArray],
     x0: State,
-    jac: Callable[[State], Jacobian],
+    jac: Callable[[State], sparse.sparray],
     *,
     apply_delta: Callable[[State, npt.NDArray], State] = operator.add,
     max_iterations: int = 100,
@@ -26,6 +23,8 @@ def levenberg_marquardt[State](
     """
     Minimize `||fun(x)||^2`. `apply_delta` can be used for custom increment operations,
     such as when optimizing over manifolds.
+
+    Convert Jacobians to CSR and solve the damped system with sparse LSMR.
     """
     x = x0
     residual = np.asarray(fun(x), dtype=float)
@@ -35,12 +34,7 @@ def levenberg_marquardt[State](
 
     for _ in range(max_iterations):
         if jacobian is None:
-            raw_jacobian = jac(x)
-            jacobian = (
-                sparse.csr_array(raw_jacobian, dtype=float)
-                if sparse.issparse(raw_jacobian)
-                else np.asarray(raw_jacobian, dtype=float)
-            )
+            jacobian = sparse.csr_array(jac(x), dtype=float)
             assert jacobian.ndim == 2
             assert jacobian.shape[0] == residual.size
 
@@ -50,7 +44,10 @@ def levenberg_marquardt[State](
 
             scaled_jacobian, column_scale = _scale_jacobian(jacobian)
 
-        delta = _damped_step(scaled_jacobian, residual, damping) / column_scale
+        scaled_step = lsmr(
+            scaled_jacobian, -residual, damp=np.sqrt(damping), atol=1e-12, btol=1e-12
+        )[0]
+        delta = scaled_step / column_scale
         trial = apply_delta(x, delta)
         trial_residual = np.asarray(fun(trial), dtype=float)
         assert trial_residual.shape == residual.shape
@@ -75,34 +72,11 @@ def levenberg_marquardt[State](
 
 
 def _scale_jacobian(
-    jacobian: npt.NDArray | sparse.csr_array,
-) -> tuple[npt.NDArray | sparse.csr_array, npt.NDArray]:
+    jacobian: sparse.csr_array,
+) -> tuple[sparse.csr_array, npt.NDArray]:
     """Scale the columns so identity damping in the solve gives diagonal damping."""
-    if isinstance(jacobian, sparse.csr_array):
-        column_norms = sparse.linalg.norm(jacobian, axis=0)
-    else:
-        column_norms = np.linalg.norm(jacobian, axis=0)
-
+    column_norms = sparse.linalg.norm(jacobian, axis=0)
     column_scale = np.where(column_norms == 0, 1.0, column_norms)
-    if isinstance(jacobian, sparse.csr_array):
-        scaled_jacobian = jacobian.multiply(1 / column_scale).tocsr()
-    else:
-        scaled_jacobian = jacobian / column_scale
+    scaled_jacobian = jacobian.multiply(1 / column_scale).tocsr()
 
     return scaled_jacobian, column_scale
-
-
-def _damped_step(
-    jacobian: npt.NDArray | sparse.csr_array,
-    residual: npt.NDArray,
-    damping: float,
-) -> npt.NDArray:
-    """Minimize the linearized residual plus a quadratic penalty on the step."""
-    root_damping = np.sqrt(damping)
-    if isinstance(jacobian, sparse.csr_array):
-        return lsmr(jacobian, -residual, damp=root_damping, atol=1e-12, btol=1e-12)[0]
-
-    dimension = jacobian.shape[1]
-    system = np.vstack((jacobian, root_damping * np.eye(dimension)))
-    target = np.concatenate((-residual, np.zeros(dimension)))
-    return np.linalg.lstsq(system, target, rcond=None)[0]

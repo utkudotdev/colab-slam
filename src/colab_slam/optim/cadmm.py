@@ -20,19 +20,19 @@ import numpy as np
 import numpy.typing as npt
 from scipy import sparse
 
-from colab_slam.optim.lm import Jacobian, levenberg_marquardt
+from colab_slam.optim.lm import levenberg_marquardt
 
 
 def cadmm_x_step[State, Consensus](
     r_i: Callable[[State], npt.NDArray],
-    r_i_jac: Callable[[State], Jacobian],
+    r_i_jac: Callable[[State], sparse.sparray],
     x_ik: State,
     z_ik: Consensus,
     rho: float,
     *,
     apply_delta: Callable[[State, npt.NDArray], State] = operator.add,
     difference: Callable[[State, Consensus], npt.NDArray] = operator.sub,
-    difference_jac: Callable[[State, Consensus], Jacobian] | None = None,
+    difference_jac: Callable[[State, Consensus], sparse.sparray] | None = None,
 ) -> State:
     """
     Minimize `||r_i(x)||^2 + (rho / 2) * ||difference(x, z_ik)||^2` with LM.
@@ -48,8 +48,8 @@ def cadmm_x_step[State, Consensus](
         consensus_residual = difference(x, z_ik)
         return np.concatenate((local_residual, penalty_scale * consensus_residual))
 
-    def x_jac(x: State) -> Jacobian:
-        local_jacobian = r_i_jac(x)
+    def x_jac(x: State) -> sparse.csr_array:
+        local_jacobian = sparse.csr_array(r_i_jac(x))
         if local_jacobian.ndim == 1:
             local_jacobian = local_jacobian.reshape((1, local_jacobian.shape[0]))
         if rho == 0:
@@ -58,15 +58,10 @@ def cadmm_x_step[State, Consensus](
         if difference_jac is None:
             consensus_jacobian = sparse.eye_array(local_jacobian.shape[1], format="csr")
         else:
-            consensus_jacobian = difference_jac(x, z_ik)
+            consensus_jacobian = sparse.csr_array(difference_jac(x, z_ik))
 
-        weighted_jacobian = penalty_scale * consensus_jacobian
-        if sparse.issparse(local_jacobian) or sparse.issparse(weighted_jacobian):
-            return sparse.vstack(
-                (sparse.csr_array(local_jacobian), sparse.csr_array(weighted_jacobian)),
-                format="csr",
-            )
-        else:
-            return np.vstack((local_jacobian, weighted_jacobian))
+        return sparse.vstack(
+            (local_jacobian, penalty_scale * consensus_jacobian), format="csr"
+        )
 
     return levenberg_marquardt(x_fun, x_ik, x_jac, apply_delta=apply_delta)

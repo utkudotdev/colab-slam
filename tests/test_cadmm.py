@@ -76,11 +76,12 @@ def test_coupled_distributed_least_squares():
 
     def r1_jac(x1):
         p1, p2 = x1[:2], x1[2:]
-        direction = distance_jac(p1 - p2)
-        return np.vstack(
+        dx, dy = distance_jac(p1 - p2)
+        return scipy.sparse.csr_array(
             [
-                np.concatenate([direction, -direction]),
-                np.hstack([np.eye(2), np.zeros((2, 2))]),
+                [dx, dy, -dx, -dy],
+                [1, 0, 0, 0],
+                [0, 1, 0, 0],
             ]
         )
 
@@ -91,14 +92,14 @@ def test_coupled_distributed_least_squares():
 
     def r2_jac(x2):
         p2, p3 = x2[:2], x2[2:]
-        direction = distance_jac(p2 - p3)
-        return np.concatenate([direction, -direction])
+        dx, dy = distance_jac(p2 - p3)
+        return scipy.sparse.csr_array([[dx, dy, -dx, -dy]])
 
     def r3(x3):
         return x3 - p3_goal
 
     def r3_jac(_):
-        return np.eye(2)
+        return scipy.sparse.eye_array(2)
 
     rng = np.random.default_rng(seed=10)
     x_10 = rng.random(4)

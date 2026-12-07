@@ -12,7 +12,7 @@ def test_lm_solves_rosenbrock_with_additive_updates():
         return np.array([10 * (x[1] - x[0] ** 2), 1 - x[0]])
 
     def jacobian(x):
-        return np.array([[-20 * x[0], 10], [-1, 0]])
+        return sparse.csr_array([[-20 * x[0], 10], [-1, 0]])
 
     initial = np.array([-1.2, 1.0])
     solution = levenberg_marquardt(residual, initial, jacobian)
@@ -21,7 +21,7 @@ def test_lm_solves_rosenbrock_with_additive_updates():
     np.testing.assert_array_equal(initial, [-1.2, 1.0])
 
 
-@pytest.mark.parametrize("matrix_type", [np.asarray, sparse.csr_array], ids=["dense", "sparse"])
+@pytest.mark.parametrize("matrix_type", [sparse.coo_array, sparse.csr_array], ids=["coo", "csr"])
 def test_lm_damps_each_coordinate_by_its_squared_column_norm(matrix_type):
     matrix = np.array([[1.0, 2.0], [3.0, -1.0], [0.0, 1.0]]) * [1e-4, 1e4]
     target = np.array([5.0, 1.0, -2.0])
@@ -73,7 +73,7 @@ def test_lm_uses_tangent_jacobians_for_an_object_state():
         return np.array([heading.cosine, heading.sine - 1.0])
 
     def jacobian(heading):
-        return np.array([[-heading.sine], [heading.cosine]])
+        return sparse.csr_array([[-heading.sine], [heading.cosine]])
 
     solution = levenberg_marquardt(
         residual, Heading(1.0, 0.0), jacobian, apply_delta=apply_delta
@@ -95,7 +95,7 @@ def test_lm_retries_an_invalid_trial_without_relinearizing():
 
     def jacobian(x):
         linearized_at.append(x[0])
-        return np.array([[1 / x[0]]])
+        return sparse.csr_array([[1 / x[0]]])
 
     solution = levenberg_marquardt(residual, np.array([4.0]), jacobian)
 
