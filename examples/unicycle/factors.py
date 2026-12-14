@@ -4,6 +4,7 @@ import numpy.typing as npt
 from colab_slam.factor_graph import Factor
 from colab_slam.factor_graph.variables import SE2
 from dynamics import Control, motion_increment
+from variables import Landmark
 
 
 class UnicycleDynamicsFactor(Factor[SE2, SE2]):
@@ -51,12 +52,38 @@ class UnicyclePriorFactor(Factor[SE2]):
         return 3
 
 
-class LandmarkBearingFactor(Factor[SE2, npt.NDArray]):
+class LandmarkBearingFactor(Factor[SE2, Landmark]):
+    """
+    Factor for detecting a landmark at a given bearing relative to the robot.
+    Kind of allows you to simulate cameras in 2D.
+    """
+
+    def __init__(self, bearing: float, variance: float) -> None:
+        super().__init__()
+        self.bearing = bearing
+        self.weight = 1 / np.sqrt(2 * variance)
+
     @staticmethod
     def residual_dim() -> int:
-        pass
+        return 1
 
     def residuals_and_jacobian(
-        self, t0: SE2, t1: SE2
+        self, t: SE2, l: Landmark
     ) -> tuple[npt.NDArray, npt.NDArray]:
-        pass
+        dx, dy = l.position - t.position
+        range_sq = dx**2 + dy**2
+
+        predicted = np.arctan2(dy, dx) - t.theta
+        error = (predicted - self.bearing + np.pi) % (2 * np.pi) - np.pi
+
+        c, s = np.cos(t.theta), np.sin(t.theta)
+        rotation = np.array([[c, -s], [s, c]])
+        j_landmark = np.array([-dy, dx]) / range_sq
+
+        # We have to do this rotation due to the way apply_tangent works
+        j_pose = np.concatenate((-j_landmark @ rotation, [-1.0]))
+
+        residual = self.weight * np.array([error])
+        jacobian = self.weight * np.hstack((j_pose, j_landmark))[None, :]
+
+        return residual, jacobian
