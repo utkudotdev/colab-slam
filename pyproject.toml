@@ -14,4 +14,4 @@ requires = ["uv_build"]
 build-backend = "uv_build"
 
 [tool.uv.workspace]
-members = ["examples/double-integrator", "examples/double-integrator-joint"]
+members = ["examples/double-integrator", "examples/unicycle"]

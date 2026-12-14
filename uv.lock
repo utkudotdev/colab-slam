@@ -6,6 +6,7 @@ requires-python = ">=3.14"
 members = [
     "colab-slam",
     "colab-slam-double-integrator",
+    "colab-slam-uni",
 ]
 
 [[package]]
@@ -35,6 +36,23 @@ dev = [{ name = "pytest", specifier = ">=9.2.0" }]
 name = "colab-slam-double-integrator"
 version = "0.1.0"
 source = { virtual = "examples/double-integrator" }
+dependencies = [
+    { name = "colab-slam" },
+    { name = "matplotlib" },
+    { name = "numpy" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "colab-slam", editable = "." },
+    { name = "matplotlib", specifier = ">=3.11.2" },
+    { name = "numpy", specifier = ">=2.5.5" },
+]
+
+[[package]]
+name = "colab-slam-uni"
+version = "0.1.0"
+source = { virtual = "examples/unicycle" }
 dependencies = [
     { name = "colab-slam" },
     { name = "matplotlib" },
