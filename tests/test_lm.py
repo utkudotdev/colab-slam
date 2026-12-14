@@ -8,14 +8,13 @@ from colab_slam.optim.lm import levenberg_marquardt
 
 
 def test_lm_solves_rosenbrock_with_additive_updates():
-    def residual(x):
-        return np.array([10 * (x[1] - x[0] ** 2), 1 - x[0]])
-
-    def jacobian(x):
-        return sparse.csr_array([[-20 * x[0], 10], [-1, 0]])
+    def evaluate(x):
+        residual = np.array([10 * (x[1] - x[0] ** 2), 1 - x[0]])
+        jacobian = sparse.csr_array([[-20 * x[0], 10], [-1, 0]])
+        return residual, jacobian
 
     initial = np.array([-1.2, 1.0])
-    solution = levenberg_marquardt(residual, initial, jacobian)
+    solution = levenberg_marquardt(evaluate, initial)
 
     np.testing.assert_allclose(solution, [1.0, 1.0], atol=1e-8)
     np.testing.assert_array_equal(initial, [-1.2, 1.0])
@@ -29,9 +28,8 @@ def test_lm_damps_each_coordinate_by_its_squared_column_norm(matrix_type):
     damping = 0.5
 
     solution = levenberg_marquardt(
-        lambda x: matrix @ x - target,
+        lambda x: (matrix @ x - target, jacobian),
         np.zeros(2),
-        lambda _: jacobian,
         initial_damping=damping,
         max_iterations=1,
     )
@@ -46,12 +44,12 @@ def test_lm_damps_each_coordinate_by_its_squared_column_norm(matrix_type):
 def test_lm_solves_an_underdetermined_problem_with_a_sparse_jacobian():
     matrix = sparse.csr_array([[1.0, 2.0, 0.0]])
 
-    def residual(x):
-        return matrix @ x - 5.0
+    def evaluate(x):
+        return matrix @ x - 5.0, matrix
 
-    solution = levenberg_marquardt(residual, np.zeros(3), lambda _: matrix)
+    solution = levenberg_marquardt(evaluate, np.zeros(3))
 
-    np.testing.assert_allclose(residual(solution), 0.0, atol=1e-8)
+    np.testing.assert_allclose(matrix @ solution - 5.0, 0.0, atol=1e-8)
     assert solution[2] == 0.0
 
 
@@ -69,14 +67,13 @@ def test_lm_uses_tangent_jacobians_for_an_object_state():
             heading.sine * cosine + heading.cosine * sine,
         )
 
-    def residual(heading):
-        return np.array([heading.cosine, heading.sine - 1.0])
-
-    def jacobian(heading):
-        return sparse.csr_array([[-heading.sine], [heading.cosine]])
+    def evaluate(heading):
+        residual = np.array([heading.cosine, heading.sine - 1.0])
+        jacobian = sparse.csr_array([[-heading.sine], [heading.cosine]])
+        return residual, jacobian
 
     solution = levenberg_marquardt(
-        residual, Heading(1.0, 0.0), jacobian, apply_delta=apply_delta
+        evaluate, Heading(1.0, 0.0), apply_delta=apply_delta
     )
 
     assert isinstance(solution, Heading)
@@ -87,17 +84,15 @@ def test_lm_retries_an_invalid_trial_without_relinearizing():
     linearized_at = []
     trials_outside_domain = []
 
-    def residual(x):
+    def evaluate(x):
         if x[0] <= 0:
             trials_outside_domain.append(x[0])
-            return np.array([np.nan])
-        return np.log(x)
+            return np.array([np.nan]), sparse.csr_array((1, 1))
 
-    def jacobian(x):
         linearized_at.append(x[0])
-        return sparse.csr_array([[1 / x[0]]])
+        return np.log(x), sparse.csr_array([[1 / x[0]]])
 
-    solution = levenberg_marquardt(residual, np.array([4.0]), jacobian)
+    solution = levenberg_marquardt(evaluate, np.array([4.0]))
 
     assert trials_outside_domain
     assert linearized_at.count(4.0) == 1

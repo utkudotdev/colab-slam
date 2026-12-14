@@ -64,9 +64,8 @@ def main() -> None:
 
     start = time.perf_counter()
     result = levenberg_marquardt(
-        fun=lambda x: x.residuals_and_jacobian()[0],
+        residuals_and_jacobian=FactorGraph.residuals_and_jacobian,
         x0=factor_graph,
-        jac=lambda x: x.residuals_and_jacobian()[1],
         apply_delta=apply_delta,
     )
     end = time.perf_counter()

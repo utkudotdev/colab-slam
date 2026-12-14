@@ -1,4 +1,4 @@
-import itertools
+from itertools import accumulate
 from typing import NewType, Protocol
 
 import numpy as np
@@ -33,63 +33,67 @@ class FactorGraph:
         self.variables = []
         self.factors = []
         self.factor_edges = []
+        self._jacobian_indices: tuple[npt.NDArray, npt.NDArray] | None = None
 
     def add_factor(
         self, factor: Factor, variables: tuple[VariableKey, ...]
     ) -> FactorKey:
+        assert len(set(variables)) == len(variables), (
+            "A factor cannot reference the same variable more than once."
+        )
+
         self.factors.append(factor)
         self.factor_edges.append(variables)
+        self._jacobian_indices = None
         return FactorKey(len(self.factors) - 1)
 
     def add_variable(self, variable) -> VariableKey:
         self.variables.append(variable)
+        self._jacobian_indices = None
         return VariableKey(len(self.variables) - 1)
 
+    def _build_jacobian_indices(self) -> tuple[npt.NDArray, npt.NDArray]:
+        widths = (var.tangent_dim() for var in self.variables)
+        offsets = list(accumulate(widths, initial=0))
+        rows = []
+        cols = []
+        row = 0
+
+        for factor, keys in zip(self.factors, self.factor_edges, strict=True):
+            height = factor.residual_dim()
+            columns = []
+            for key in keys:
+                columns.extend(range(offsets[key], offsets[key + 1]))
+
+            # Match the row-major order of the flattened local Jacobian.
+            for r in range(row, row + height):
+                rows.extend([r] * len(columns))
+            cols.extend(columns * height)
+            row += height
+
+        return np.asarray(rows, dtype=np.intp), np.asarray(cols, dtype=np.intp)
+
     def residuals_and_jacobian(self) -> tuple[npt.NDArray, sparse.sparray]:
-        tangent_dim_prefix_sum = list(
-            itertools.accumulate(
-                (var.tangent_dim() for var in self.variables), initial=0
-            )
-        )
+        if self._jacobian_indices is None:
+            self._jacobian_indices = self._build_jacobian_indices()
 
-        residual_dim_prefix_sum = list(
-            itertools.accumulate(
-                (factor.residual_dim() for factor in self.factors), initial=0
-            )
-        )
-
-        total_tangent_dim = tangent_dim_prefix_sum[-1]
-        total_residual_dim = residual_dim_prefix_sum[-1]
-
-        res = np.empty(total_residual_dim)
-
-        jac = sparse.dok_array(
-            (total_residual_dim, total_tangent_dim), dtype=np.float64
-        )
-
-        for i, factor in enumerate(self.factors):
-            factor_res, factor_jac = factor.residuals_and_jacobian(
-                *(self.variables[key] for key in self.factor_edges[i])
+        residuals = []
+        blocks = []
+        for factor, keys in zip(self.factors, self.factor_edges, strict=True):
+            residual, block = factor.residuals_and_jacobian(
+                *(self.variables[key] for key in keys)
             )
 
-            res_start_idx = residual_dim_prefix_sum[i]
-            res_end_idx = res_start_idx + factor.residual_dim()
-            res[res_start_idx:res_end_idx] = factor_res
+            residuals.append(residual)
+            blocks.append(block.ravel())
 
-            var_idx_in_factor = 0
+        res = np.concatenate(residuals, dtype=float) if residuals else np.empty(0)
+        data = np.concatenate(blocks, dtype=float) if blocks else np.empty(0)
+        shape = (res.size, sum(var.tangent_dim() for var in self.variables))
 
-            for key in self.factor_edges[i]:
-                variable = self.variables[key]
-                var_start_idx = tangent_dim_prefix_sum[key]
-                var_end_idx = var_start_idx + variable.tangent_dim()
-
-                jac[res_start_idx:res_end_idx, var_start_idx:var_end_idx] = factor_jac[
-                    :, var_idx_in_factor : var_idx_in_factor + variable.tangent_dim()
-                ]
-
-                var_idx_in_factor += variable.tangent_dim()
-
-        return res, jac.tocsr()
+        jac = sparse.coo_array((data, self._jacobian_indices), shape=shape).tocsr()
+        jac.eliminate_zeros()
+        return res, jac
 
     def apply_tangents(self, tangents: npt.NDArray) -> None:
         current_idx = 0

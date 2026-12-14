@@ -6,10 +6,7 @@ from colab_slam.optim.cadmm import cadmm_x_step, cadmm_y_step
 
 def test_basic_least_squares():
     def r(x):
-        return x - np.array([1.0, 2.0, 3.0])
-
-    def r_jac(_):
-        return scipy.sparse.eye_array(3)
+        return x - np.array([1.0, 2.0, 3.0]), scipy.sparse.eye_array(3)
 
     x_0 = np.array([3.0, -1.0, 5.0])
     x_k = x_0
@@ -18,7 +15,7 @@ def test_basic_least_squares():
     rho = 0.1
 
     for _ in range(100):
-        x_k = cadmm_x_step(r, r_jac, x_k, z_k, y_k, rho=rho)
+        x_k = cadmm_x_step(r, x_k, z_k, y_k, rho=rho)
         z_k = x_k
         y_k = cadmm_y_step(x_k, z_k, y_k, rho=rho)
 
@@ -27,16 +24,10 @@ def test_basic_least_squares():
 
 def test_distributed_least_squares():
     def r1(x1):
-        return x1 - np.array([1.0, 2.0])
-
-    def r1_jac(_):
-        return scipy.sparse.eye_array(2)
+        return x1 - np.array([1.0, 2.0]), scipy.sparse.eye_array(2)
 
     def r2(x2):
-        return x2 - np.array([5.0, 6.0])
-
-    def r2_jac(_):
-        return scipy.sparse.eye_array(2)
+        return x2 - np.array([5.0, 6.0]), scipy.sparse.eye_array(2)
 
     x_10 = np.array([3.0, -1.0])
     x_1k = x_10
@@ -49,8 +40,8 @@ def test_distributed_least_squares():
     rho = 0.1
 
     for _ in range(100):
-        x_1k = cadmm_x_step(r1, r1_jac, x_1k, z_k[:2], y_1k, rho=rho)
-        x_2k = cadmm_x_step(r2, r2_jac, x_2k, z_k[2:], y_2k, rho=rho)
+        x_1k = cadmm_x_step(r1, x_1k, z_k[:2], y_1k, rho=rho)
+        x_2k = cadmm_x_step(r2, x_2k, z_k[2:], y_2k, rho=rho)
         z_k = np.concatenate([x_1k, x_2k])
         y_1k = cadmm_y_step(x_1k, z_k[:2], y_1k, rho=rho)
         y_2k = cadmm_y_step(x_2k, z_k[2:], y_2k, rho=rho)
@@ -80,34 +71,28 @@ def test_coupled_distributed_least_squares():
     def r1(x1):
         p1, p2 = x1[:2], x1[2:]
         distance_error = np.linalg.norm(p1 - p2) - d12
-        return np.concatenate(([distance_error], p1 - p1_goal))
+        residual = np.concatenate(([distance_error], p1 - p1_goal))
 
-    def r1_jac(x1):
-        p1, p2 = x1[:2], x1[2:]
         dx, dy = distance_jac(p1 - p2)
-        return scipy.sparse.csr_array(
+        jacobian = scipy.sparse.csr_array(
             [
                 [dx, dy, -dx, -dy],
                 [1, 0, 0, 0],
                 [0, 1, 0, 0],
             ]
         )
+        return residual, jacobian
 
     def r2(x2):
         p2, p3 = x2[:2], x2[2:]
         delta = p2 - p3
-        return np.array([np.linalg.norm(delta) - d23])
+        residual = np.array([np.linalg.norm(delta) - d23])
 
-    def r2_jac(x2):
-        p2, p3 = x2[:2], x2[2:]
-        dx, dy = distance_jac(p2 - p3)
-        return scipy.sparse.csr_array([[dx, dy, -dx, -dy]])
+        dx, dy = distance_jac(delta)
+        return residual, scipy.sparse.csr_array([[dx, dy, -dx, -dy]])
 
     def r3(x3):
-        return x3 - p3_goal
-
-    def r3_jac(_):
-        return scipy.sparse.eye_array(2)
+        return x3 - p3_goal, scipy.sparse.eye_array(2)
 
     rng = np.random.default_rng(seed=10)
     x_10 = rng.random(4)
@@ -136,7 +121,6 @@ def test_coupled_distributed_least_squares():
     for _ in range(100):
         x_1k = cadmm_x_step(
             r1,
-            r1_jac,
             x_1k,
             z_k[:2],
             y_1k,
@@ -144,8 +128,8 @@ def test_coupled_distributed_least_squares():
             extract_shared=extract_shared_1,
             extract_shared_jac=lambda _: shared_1_jac,
         )
-        x_2k = cadmm_x_step(r2, r2_jac, x_2k, z_k, y_2k, rho=rho)
-        x_3k = cadmm_x_step(r3, r3_jac, x_3k, z_k[2:], y_3k, rho=rho)
+        x_2k = cadmm_x_step(r2, x_2k, z_k, y_2k, rho=rho)
+        x_3k = cadmm_x_step(r3, x_3k, z_k[2:], y_3k, rho=rho)
 
         z_k = consensus(x_1k, x_2k, x_3k)
 
