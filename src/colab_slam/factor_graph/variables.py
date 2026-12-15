@@ -172,6 +172,9 @@ class SE2(Variable):
             theta=self._theta + other._theta,
         )
 
+    def boxplus(self, tangent: npt.NDArray) -> SE2:
+        return self @ SE2.exp(tangent)
+
     def apply_tangent(self, tangent: npt.NDArray) -> None:
         result = self @ SE2.exp(tangent)
         self.x = result.x

@@ -52,6 +52,28 @@ class UnicyclePriorFactor(Factor[SE2]):
         return 3
 
 
+class LandmarkPriorFactor(Factor[Landmark]):
+    """Isotropic Gaussian prior on the landmark's world position."""
+
+    def __init__(self, mean: npt.NDArray, std: float) -> None:
+        super().__init__()
+        if not np.isfinite(std) or std <= 0:
+            raise ValueError("Landmark prior standard deviation must be positive and finite")
+
+        self.mean = mean.copy()
+        self.jacobian = np.eye(2) / (np.sqrt(2) * std)
+
+    def residuals_and_jacobian(
+        self, landmark: Landmark
+    ) -> tuple[npt.NDArray, npt.NDArray]:
+        residual = self.jacobian @ (landmark.position - self.mean)
+        return residual, self.jacobian
+
+    @staticmethod
+    def residual_dim() -> int:
+        return 2
+
+
 class LandmarkBearingFactor(Factor[SE2, Landmark]):
     """
     Factor for detecting a landmark at a given bearing relative to the robot.
